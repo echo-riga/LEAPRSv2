@@ -116,13 +116,42 @@ test('blocked cross-organization transfers preserve the original file and share 
   assert.equal((await state()).transfers || 0, 0);
 });
 
-test('a generic permissions rejection does not claim the accounts are incompatible', async () => {
+test('an ownership permission rejection preserves verified Editor access without moving the original', async () => {
   await reset({ blocked: true, blockedReason: 'insufficientFilePermissions' });
-  await assert.rejects(transfer(), error => {
-    assert.match(error.message, /insufficientFilePermissions/);
-    assert.doesNotMatch(error.message, /organizations|incompatible/);
-    return true;
-  });
+  assert.equal((await transfer()).ownedByMe, false);
+  await finishTransferredRoot('attachment', 'new-root', 'sim-target');
+  const fixture = await state();
+  assert.equal(fixture.transfers || 0, 0);
+  assert.equal(fixture.files[0].owners[0].permissionId, 'source-account');
+  assert.deepEqual(fixture.files[0].parents, ['old-root']);
+});
+
+test('direct ownership permission rejection also preserves verified Editor access', async () => {
+  await reset({ workspace: true, blocked: true, blockedReason: 'insufficientFilePermissions' });
+  assert.equal((await transfer()).capabilities.canEdit, true);
+  assert.equal((await state()).transfers || 0, 0);
+});
+
+test('read access alone cannot complete a rejected ownership transfer', async () => {
+  await reset({ blocked: true, blockedReason: 'insufficientFilePermissions', editorDenied: true });
+  await assert.rejects(transfer(), /not confirmed Editor access/);
+});
+
+test('shared folders must allow uploads before completing migration', async () => {
+  await reset({ blocked: true, folderUploadDenied: true,
+    files: [file('attachment', { mimeType: 'application/vnd.google-apps.folder' })] });
+  await assert.rejects(transfer(), /not confirmed Editor access/);
+});
+
+test('permission denial while requesting pending ownership remains a failure', async () => {
+  await reset({ pendingFailureReason: 'insufficientFilePermissions' });
+  await assert.rejects(transfer(), /request pending ownership.*insufficientFilePermissions/);
+  assert.equal((await state()).transfers || 0, 0);
+});
+
+test('denied initial sharing remains a failure', async () => {
+  await reset({ sharingBlocked: true });
+  await assert.rejects(transfer(), /share the file with the destination/);
 });
 
 test('rate limiting on pending ownership does not attempt a direct ownership transfer', async () => {

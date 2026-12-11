@@ -2,10 +2,14 @@ import { driveFetch } from '@/lib/google-storage';
 
 export const DRIVE_FOLDER = 'application/vnd.google-apps.folder';
 type DriveFile = { id: string; name: string; mimeType: string; parents?: string[]; trashed?: boolean;
-  ownedByMe?: boolean; owners?: Array<{ permissionId?: string }>; appProperties?: Record<string, string> };
+  ownedByMe?: boolean; owners?: Array<{ permissionId?: string }>; appProperties?: Record<string, string>;
+  capabilities?: { canEdit?: boolean; canAddChildren?: boolean } };
 
 function ownershipCannotTransfer(error: unknown) {
-  return error instanceof Error && /\(HTTP (?:400|403); (?:ownershipChangeAcrossDomainsNotPermitted|targetUserCannotBePendingOwnerOnFile|userCannotBePendingOwnerOnFile|userCannotAddPendingOwnerToFile)\)/.test(error.message);
+  return error instanceof Error && (
+    /\(HTTP (?:400|403); (?:ownershipChangeAcrossDomainsNotPermitted|targetUserCannotBePendingOwnerOnFile|userCannotBePendingOwnerOnFile|userCannotAddPendingOwnerToFile)\)/.test(error.message)
+    || /^Google denied permission to (?:transfer ownership|accept pending ownership) \(HTTP 403; insufficientFilePermissions\)/.test(error.message)
+  );
 }
 
 async function checked(response: Response, operation = 'complete the transfer') {
@@ -25,7 +29,7 @@ async function checked(response: Response, operation = 'complete the transfer') 
 
 export async function readTransferFile(token: string, fileId: string): Promise<DriveFile> {
   const response = await checked(await driveFetch('/files/' + encodeURIComponent(fileId) +
-    '?fields=id,name,mimeType,parents,trashed,ownedByMe,owners(permissionId),appProperties', token));
+    '?fields=id,name,mimeType,parents,trashed,ownedByMe,owners(permissionId),appProperties,capabilities(canEdit,canAddChildren)', token));
   const file = await response.json() as DriveFile;
   if (!file.id || file.trashed) throw new Error('A storage file or folder is in the trash. Restore it in Drive and retry.');
   return file;
@@ -95,6 +99,12 @@ export async function transferDriveOwnership(input: {
     }
   }
   const verified = await readTransferFile(targetToken, fileId);
+  // A readable file alone is not enough: migrated roots also serve uploads and
+  // existing files must remain editable when Google rejects an ownership change.
+  if (!verified.ownedByMe && (verified.capabilities?.canEdit !== true
+    || (verified.mimeType === DRIVE_FOLDER && verified.capabilities?.canAddChildren !== true))) {
+    throw new Error('Google has not confirmed Editor access for the destination account. The original owner must allow editing and folder uploads before migration can continue.');
+  }
   return verified;
 }
 

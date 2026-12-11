@@ -92,7 +92,11 @@ http.createServer(async (req, res) => {
         }
         return send(501, {});
       }
-      if (req.method === 'GET') return send(200, { ...file, ownedByMe: file.owners?.some(owner => owner.permissionId === account) });
+      if (req.method === 'GET') {
+        const ownedByMe = file.owners?.some(owner => owner.permissionId === account);
+        const canEdit = ownedByMe || (!fixture.editorDenied && file.permissions?.some(p => p.id === account && p.role === 'writer'));
+        return send(200, { ...file, ownedByMe, capabilities: { canEdit: !!canEdit, canAddChildren: !!canEdit && !fixture.folderUploadDenied } });
+      }
       if (req.method === 'PATCH') {
         if (url.searchParams.has('addParents')) file.parents = [url.searchParams.get('addParents')];
         Object.assign(file, body);
